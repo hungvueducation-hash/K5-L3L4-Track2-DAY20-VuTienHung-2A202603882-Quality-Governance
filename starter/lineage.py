@@ -34,7 +34,11 @@ def build_run_event(context: RunContext, event_type: str, inputs: list[DatasetRe
     if event_type not in {"START", "COMPLETE", "FAIL"}:
         raise ValueError("Loại sự kiện lineage chưa được hỗ trợ")
     sources = [dataset(ref) for ref in sorted(inputs)]
-    raise NotImplementedError("TODO CP4: build_run_event")
+    targets = []
+    if event_type == "COMPLETE":
+        targets = [dataset(ref, column_lineage_facet(ref, column_edges))
+                   for ref in sorted(outputs)]
+    return to_wire(context, event_type, sources, targets)
 
 
 def trace_impact(events: list[dict], origin: ColumnRef, run_ids: set[str],
@@ -50,4 +54,38 @@ def trace_impact(events: list[dict], origin: ColumnRef, run_ids: set[str],
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch5 s45–s58, Ch7 s75–s77 và s96.
     """
-    raise NotImplementedError("TODO CP4: trace_impact")
+    grouped = defaultdict(list)
+    for event in events:
+        run_id = event.get("run", {}).get("runId")
+        if run_id in run_ids:
+            grouped[run_id].append(event)
+
+    observed = set()
+    for run_events in grouped.values():
+        ordered = sorted(run_events, key=lambda event: event.get("eventTime", ""))
+        if len(ordered) != 2 or [event.get("eventType") for event in ordered] != ["START", "COMPLETE"]:
+            continue
+        jobs = {(event.get("job", {}).get("namespace"), event.get("job", {}).get("name"))
+                for event in ordered}
+        if len(jobs) != 1:
+            continue
+        for output in ordered[1].get("outputs", []):
+            target_namespace, target_name = output["namespace"], output["name"]
+            fields = output.get("facets", {}).get("columnLineage", {}).get("fields", {})
+            for target_field, details in fields.items():
+                target = ColumnRef(target_namespace, target_name, target_field)
+                for source in details.get("inputFields", []):
+                    observed.add(ColumnEdge(
+                        ColumnRef(source["namespace"], source["name"], source["field"]), target))
+
+    confirmed = reachable(origin, observed)
+    possible = reachable(origin, observed | expected_edges)
+    impacts, paths = {}, {}
+    for ref, path in sorted(possible.items()):
+        if ref == origin:
+            continue
+        key = f"{ref.name}/{ref.field}"
+        impacts[key] = "CONFIRMED_IMPACT" if ref in confirmed else "POSSIBLE_IMPACT"
+        paths[key] = confirmed.get(ref, path)
+    covered = len(observed & expected_edges)
+    return ImpactResult(f"{covered}/{len(expected_edges)}", sorted(observed), impacts, paths)

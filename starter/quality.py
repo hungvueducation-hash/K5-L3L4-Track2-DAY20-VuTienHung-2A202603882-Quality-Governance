@@ -9,7 +9,20 @@ def summarize_rule(rule: RuleSpec, eligible_count: int, bad_ids: list[str]) -> R
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch2 s9–s19 và Ch3 s20–s31.
     """
-    raise NotImplementedError("TODO CP1: summarize_rule")
+    normalized = sorted(set(bad_ids))
+    if len(normalized) > eligible_count:
+        raise ValueError("Số đơn vị lỗi vượt mẫu số")
+    if eligible_count == 0:
+        outcome = "NO_DATA"
+        pass_rate = None
+        action = "WARN" if rule.severity == "WARN" else "HOLD"
+    else:
+        passed = eligible_count - len(normalized)
+        outcome = "PASS" if passed * 100 >= rule.threshold * eligible_count else "FAIL"
+        pass_rate = passed / eligible_count
+        action = "PASS" if outcome == "PASS" else rule.action
+    return RuleResult(rule.rule_id, eligible_count, normalized, pass_rate,
+                      outcome, rule.severity, action)
 
 
 def decide_action(results: list[RuleResult]) -> BatchAction:
@@ -20,4 +33,5 @@ def decide_action(results: list[RuleResult]) -> BatchAction:
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch2 s9–s19 và Ch3 s20–s31.
     """
-    raise NotImplementedError("TODO CP1: decide_action")
+    rank = {"PASS": 0, "WARN": 1, "QUARANTINE": 2, "HOLD": 3}
+    return max((item.action for item in results), key=rank.get, default="PASS")
